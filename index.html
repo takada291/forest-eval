@@ -11,7 +11,7 @@
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
 
-      // ここも測定IDに書き換えます
+      // 測定ID
       gtag('config', 'G-WXBP6CPKLP');
     </script>
     
@@ -40,7 +40,7 @@
     <h1>立木評価v0.3</h1>
     <div id="status-msg">システム準備中...</div>
 
-    <input type="file" id="image-upload" accept="image/*" onchange="processAndPredict(event)">
+    <input type="file" id="image-upload" accept="image/*" onchange="processAndPredict(event)" disabled>
     <img id="image-preview">
 
     <div class="result-box">
@@ -69,16 +69,17 @@
     <canvas id="debug-canvas"></canvas>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.18.0/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
 
 <script>
-    // --- ここを書き換えてください→書き換え済 ---
-    const MODEL_URL = "https://teachablemachine.withgoogle.com/models/ii0MaO-0d/";
+    // --- モデルURL・GAS URL設定 ---
+    const MODEL_URL = "https://teachablemachine.withgoogle.com/models/iiOMaO-0d/";
     const GAS_URL = "https://script.google.com/macros/s/AKfycbw5HE8rENwnl_PdsY65E4l8uP3eZ08aO9YjNNnIYbchM4kf4VcXHsWiki1xFyu5xV16jg/exec"; 
     // ----------------------------
 
     const statusMsg = document.getElementById("status-msg");
+    const imageUpload = document.getElementById("image-upload");
     let model, dataRecords = [];
     let isUserAgreed = false;
 
@@ -87,18 +88,21 @@
         // 同意確認ダイアログ
         if (confirm("【ご協力のお願い】\nAI診断の精度向上のため、林内写真の情報収集に同意いただけますか？\n（[キャンセル]を選んだ場合、情報収集は行わずAI診断のみ実施します）")) {
             isUserAgreed = true;
-            setStatus("準備完了（情報収集あり）");
         } else {
             isUserAgreed = false;
-            setStatus("準備完了（情報収集なし）");
         }
+
+        setStatus("AIモデル読み込み中...");
+        loadFromStorage();
 
         try {
             model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+            imageUpload.disabled = false;
+            setStatus(isUserAgreed ? "準備完了（情報収集あり）" : "準備完了（情報収集なし）");
         } catch (e) {
-            setStatus("エラー: モデル読込失敗");
+            console.error("Model load error:", e);
+            setStatus("エラー: モデル読込失敗 (" + (e.message || e) + ")");
         }
-        loadFromStorage();
     });
 
     // 診断音
@@ -142,23 +146,30 @@
                 ctx.drawImage(img, (224 - w) / 2, (224 - h) / 2, w, h);
 
                 // AI診断実行
-                const prediction = await model.predict(canvas);
-                const goodClass = prediction.find(p => p.className.toUpperCase() === "GOOD");
+                try {
+                    const prediction = await model.predict(canvas);
+                    const goodClass = prediction.find(p => p.className.toUpperCase() === "GOOD");
 
-                if (goodClass) {
-                    const score = (goodClass.probability * 100).toFixed(2);
-                    document.getElementById("current-score").innerText = score;
-                    window.lastScore = score;
-                    window.lastName = file.name;
-                    document.getElementById("save-btn").disabled = false;
-                    playBeep();
-                    setStatus("診断完了");
+                    if (goodClass) {
+                        const score = (goodClass.probability * 100).toFixed(2);
+                        document.getElementById("current-score").innerText = score;
+                        window.lastScore = score;
+                        window.lastName = file.name;
+                        document.getElementById("save-btn").disabled = false;
+                        playBeep();
+                        setStatus("診断完了");
 
-                    // 同意済みなら加工画像をGASへ送信
-                    if (isUserAgreed) {
-                        const processedImageData = canvas.toDataURL("image/jpeg", 1.0); // 圧縮率1.0で送信
-                        sendToGAS(processedImageData, file.name, score);
+                        // 同意済みなら加工画像をGASへ送信
+                        if (isUserAgreed) {
+                            const processedImageData = canvas.toDataURL("image/jpeg", 1.0); // 圧縮率1.0で送信
+                            sendToGAS(processedImageData, file.name, score);
+                        }
+                    } else {
+                        setStatus("エラー: goodクラスが見つかりません");
                     }
+                } catch (err) {
+                    console.error("Prediction error:", err);
+                    setStatus("エラー: 診断に失敗しました (" + (err.message || err) + ")");
                 }
             };
             img.src = e.target.result;
